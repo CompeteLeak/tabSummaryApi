@@ -234,6 +234,24 @@ curl -X POST http://localhost:8080/api/summarize \
 
 No GitHub secrets required for CI — Railway watches the repo directly.
 
+### Security checks in the pipeline
+
+| Workflow / config | Runs on | What it does |
+|---|---|---|
+| `ci.yml` | push + PR to `main` | `mvn clean verify`: unit tests plus `ApiIntegrationTest`, which boots the whole app on H2 and checks CORS, auth, validation, size limits, error handling, the webhook signature check, and that keys never leak |
+| `codeql.yml` | push + PR + weekly | GitHub CodeQL static analysis (`security-extended` queries). Results under **Security → Code scanning** |
+| `dependency-review.yml` | PR | Fails the PR if it adds a dependency with a known **high or critical** vulnerability |
+| `.github/dependabot.yml` | weekly | Opens PRs for Maven dependency and GitHub Action updates |
+
+All workflows run with read-only `permissions` by default, check out without persisting the token, and **pin every action to a full commit SHA** (version in a comment). That way a hijacked or moved tag can't run code in the pipeline. Dependabot bumps the SHAs.
+
+**Repo settings to turn on** (Settings → Code security), which the files above can't enable themselves: Dependabot alerts, Dependabot security updates, Secret scanning, and Push protection. In the branch protection rule for `main`, also require the **CodeQL** and **Dependency Review** checks.
+
+### Built-in request protections
+- **Body size:** requests over 256 KB get `413` before the body is read (`RequestSizeLimitFilter`). `url` ≤ 2,048 chars, `content` ≤ 20,000 chars (the extension sends ≤ 8,000).
+- **Client errors stay 4xx:** malformed JSON or a missing header returns `400`, the wrong content type returns `415`, and the wrong method returns `405`. None of these log a server error.
+- **Client IP:** taken from `X-Forwarded-For`. This is safe **on Railway's public edge**, which replaces any client-supplied value; I verified this on Dec 28, 2026 by sending forged headers. If you ever move hosts or put another proxy in front, re-check this, because otherwise the free-tier limit could be dodged with a fake header.
+
 ---
 
 ## Operations Notes

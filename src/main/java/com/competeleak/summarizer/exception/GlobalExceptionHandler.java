@@ -7,7 +7,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
+import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import java.util.Map;
@@ -30,6 +34,24 @@ public class GlobalExceptionHandler {
                 .findFirst()
                 .orElse("Invalid request");
         return ResponseEntity.badRequest().body(Map.of("error", message));
+    }
+
+    /** Malformed or unreadable JSON body: the client's fault, not a server error. */
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, String>> handleUnreadableBody(HttpMessageNotReadableException ex) {
+        return ResponseEntity.badRequest().body(Map.of("error", "Malformed request body"));
+    }
+
+    /** Missing required header or query parameter (e.g. a webhook without X-Signature). */
+    @ExceptionHandler({ServletRequestBindingException.class, MissingServletRequestParameterException.class})
+    public ResponseEntity<Map<String, String>> handleMissingInput(Exception ex) {
+        return ResponseEntity.badRequest().body(Map.of("error", "Missing required header or parameter"));
+    }
+
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<Map<String, String>> handleMediaType(HttpMediaTypeNotSupportedException ex) {
+        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+                .body(Map.of("error", "Unsupported content type"));
     }
 
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)

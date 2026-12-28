@@ -1,0 +1,28 @@
+# Dependabot opens PRs to keep dependencies and pinned GitHub Actions current.
+# Security fixes for known vulnerabilities arrive as soon as they're published
+# (also enable "Dependabot security updates" in Settings → Code security).
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      spring-boot:
+        patterns:
+          - "org.springframework.boot*"
+          - "org.springframework*"
+      test-dependencies:
+        dependency-type: development
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns:
+          - "*"
