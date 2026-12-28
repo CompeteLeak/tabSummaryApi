@@ -12,4 +12,8 @@ public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findByEmail(String email);
 
     Optional<User> findByLemonSqueezySubscriptionId(String subscriptionId);
+
+    Optional<User> findByStripeSubscriptionId(String subscriptionId);
+
+    Optional<User> findFirstByStripeCustomerId(String customerId);
 }
