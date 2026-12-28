@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -40,7 +41,7 @@ public class AccountController {
 
     public record AccountStatus(String tier, long usageCount, int limit) {}
 
-    public record KeyRequest(@NotBlank @Email String email) {}
+    public record KeyRequest(@NotBlank @Email @Size(max = 254) String email) {}
 
     /**
      * Self-serve key recovery. Emails the API key to the address if it belongs to a PAID account.
