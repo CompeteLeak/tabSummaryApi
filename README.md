@@ -23,7 +23,7 @@ The product is three pieces in three repos, and each ships differently:
 
 The **API contract with the extension** is `POST /api/summarize` (below). The extension hard-codes the production URL in `popup.js` and `background.js`. Any breaking change to the request or response shape, or to the `401`/`429` status codes the extension branches on, needs a matching extension release, and that release goes through Web Store review. Deploy API changes so they stay backward-compatible.
 
-**Payment flow:** the user buys on Lemon Squeezy → Lemon Squeezy calls `POST /api/webhook/lemon-squeezy` → the user is created or upgraded to `PAID` with a `tsk_...` API key → the user gets the key from the landing page's "Find your API key" box (`GET /api/account/key-lookup`) → the user pastes it into the extension's ⚙ settings, which send it as `X-Api-Key`.
+**Payment flow:** the user buys on Lemon Squeezy → Lemon Squeezy calls `POST /api/webhook/lemon-squeezy` → the user is created or upgraded to `PAID` with a `tsk_...` API key → the user enters their email in the landing page's "Find your API key" box (`POST /api/account/key-request`) and the key is emailed to them → the user pastes it into the extension's ⚙ settings, which send it as `X-Api-Key`.
 
 ---
 
@@ -122,10 +122,20 @@ Returns the current user's tier and usage.
 
 ---
 
-### `GET /api/account/key-lookup?email=...`
-Self-serve key retrieval used by the landing page. Returns the API key for a **paid** account with that purchase email.
+### `POST /api/account/key-request`
+Self-serve key recovery, used by the landing page's "Find your API key" box. If the email belongs to a **paid** account, the API key is **emailed** to that address (through Brevo). The key is never returned in the response.
 
-**Response:** `200 {"apiKey": "tsk_..."}`, or `404 {"error": "..."}` if there's no paid account for that email.
+**Body:** `{"email": "buyer@example.com"}`
+
+**Responses:**
+- `202 {"message": "If that email has a Pro account, we've sent its API key there. ..."}`: the same response whether or not the email is a customer's, so the endpoint can't reveal who is a customer
+- `400`: missing or malformed email
+- `429`: more than 3 requests for one email, or 10 from one IP, within an hour (in-memory limit, per replica)
+
+The email is sent in the background (`@Async`), so the response time doesn't reveal whether an email went out either.
+
+### `GET /api/account/key-lookup` *(retired)*
+Returns `410 Gone` with a message to refresh the page. It used to return the key directly to anyone who knew the email.
 
 ---
 
@@ -245,3 +255,8 @@ No GitHub secrets required for CI — Railway watches the repo directly.
 | `SPRING_DATASOURCE_PASSWORD` | PostgreSQL password |
 | `LLM_API_KEY` | Anthropic API key |
 | `LEMON_SQUEEZY_WEBHOOK_SECRET` | From Lemon Squeezy webhook settings |
+| `BREVO_API_KEY` | Brevo API key (Brevo → SMTP & API → API Keys). Used to email API keys. If unset, key emails are skipped with a warning. |
+| `MAIL_FROM_ADDRESS` | Sender address for those emails. Must be a **verified sender** in Brevo. |
+| `MAIL_FROM_NAME` | *(optional)* Sender display name. Defaults to `Tab Summarizer`. |
+
+Email goes through Brevo's **HTTPS API**, not SMTP, because Railway blocks outbound SMTP ports on the Hobby plan.
