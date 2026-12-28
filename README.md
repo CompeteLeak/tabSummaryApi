@@ -25,6 +25,8 @@ The **API contract with the extension** is `POST /api/summarize` (below). The ex
 
 **Payment flow:** the user buys on Lemon Squeezy → Lemon Squeezy calls `POST /api/webhook/lemon-squeezy` → the user is created or upgraded to `PAID` with a `tsk_...` API key → the user enters their email in the landing page's "Find your API key" box (`POST /api/account/key-request`) and the key is emailed to them → the user pastes it into the extension's ⚙ settings, which send it as `X-Api-Key`.
 
+**Moving to Stripe (in progress):** Lemon Squeezy stops processing payments on **2027-03-31**, so payments are moving to **Stripe Managed Payments**. Stripe calls `POST /api/webhook/stripe`; on a paid checkout the user is created or upgraded to `PAID` and **the API key is emailed immediately** (Managed Payments does not deliver license keys, so this email is the fulfillment). Both webhooks run side by side until every subscriber has moved; after that the Lemon Squeezy endpoint, `WebhookService` and the `lemonSqueezySubscriptionId` column can be removed.
+
 ---
 
 ## Architecture
@@ -151,6 +153,21 @@ Receives payment events from Lemon Squeezy. Verified by HMAC-SHA256 signature.
 
 ---
 
+### `POST /api/webhook/stripe`
+Receives events from Stripe (Managed Payments). Verified with the `Stripe-Signature` header: HMAC-SHA256 over `<timestamp>.<raw body>` with the endpoint's signing secret, rejected if the timestamp is more than 5 minutes off (blocks replayed requests). Implemented without the Stripe SDK in `StripeSignatureVerifier`.
+
+**Headers:** `Stripe-Signature: t=<unix time>,v1=<hmac>`
+
+| Event | Effect |
+|---|---|
+| `checkout.session.completed`, `checkout.session.async_payment_succeeded` | If `payment_status` is `paid`: create/upgrade the user to `PAID`, store Stripe customer + subscription ids, email the API key the first time |
+| `customer.subscription.created`, `customer.subscription.updated` | `active` / `trialing` / `past_due` → `PAID`; `canceled` / `unpaid` / `incomplete_expired` / `paused` → `FREE`. Falls back to matching by Stripe customer id (how migrated subscriptions get linked) |
+| `customer.subscription.deleted` | → `FREE` |
+
+**Stripe dashboard setup:** Developers → Webhooks → Add endpoint → `https://tabsummaryapi-production.up.railway.app/api/webhook/stripe`, select the five events above, then copy the endpoint's **Signing secret** (`whsec_...`) into `STRIPE_WEBHOOK_SECRET`. The sandbox and live mode each have their own endpoint and secret. Until the secret is set, Stripe webhooks get a `500` and Stripe retries them for up to 3 days, so no purchase is lost.
+
+---
+
 ## Project Structure
 
 ```
@@ -272,7 +289,8 @@ All workflows run with read-only `permissions` by default, check out without per
 | `SPRING_DATASOURCE_USERNAME` | PostgreSQL username |
 | `SPRING_DATASOURCE_PASSWORD` | PostgreSQL password |
 | `LLM_API_KEY` | Anthropic API key |
-| `LEMON_SQUEEZY_WEBHOOK_SECRET` | From Lemon Squeezy webhook settings |
+| `LEMON_SQUEEZY_WEBHOOK_SECRET` | From Lemon Squeezy webhook settings (remove after the Stripe migration) |
+| `STRIPE_WEBHOOK_SECRET` | Signing secret (`whsec_...`) of the Stripe webhook endpoint `/api/webhook/stripe` |
 | `BREVO_API_KEY` | Brevo API key (Brevo → SMTP & API → API Keys). Used to email API keys. If unset, key emails are skipped with a warning. |
 | `MAIL_FROM_ADDRESS` | Sender address for those emails. Must be a **verified sender** in Brevo. |
 | `MAIL_FROM_NAME` | *(optional)* Sender display name. Defaults to `Tab Summarizer`. |

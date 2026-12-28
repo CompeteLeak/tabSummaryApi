@@ -284,4 +284,58 @@ class ApiIntegrationTest {
                         .content("{}"))
                 .andExpect(status().isBadRequest());
     }
+
+    // ── Stripe webhook ───────────────────────────────────────────────────────
+
+    private static final String STRIPE_SECRET = "whsec_test_secret"; // application-test.properties
+
+    private static String stripeCheckout(String email) {
+        return "{\"id\":\"evt_it\",\"type\":\"checkout.session.completed\",\"data\":{\"object\":{"
+                + "\"id\":\"cs_it\",\"payment_status\":\"paid\",\"customer\":\"cus_it\","
+                + "\"subscription\":\"sub_it_" + email.hashCode() + "\",\"customer_details\":{\"email\":\"" + email + "\"}}}}";
+    }
+
+    private static String stripeSig(String body, String secret) {
+        long t = java.time.Instant.now().getEpochSecond();
+        return "t=" + t + ",v1=" + com.competeleak.summarizer.service.StripeSignatureVerifier.hmacHex(t + "." + body, secret);
+    }
+
+    @Test
+    void stripeWebhook_validSignature_createsPaidUser_withoutLeakingKey() throws Exception {
+        String body = stripeCheckout("stripe-buyer@example.com");
+
+        mvc.perform(post("/api/webhook/stripe")
+                        .header("Stripe-Signature", stripeSig(body, STRIPE_SECRET))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(content().string(not(containsString("tsk_"))));
+
+        User user = userRepository.findByEmail("stripe-buyer@example.com").orElseThrow();
+        org.junit.jupiter.api.Assertions.assertEquals(User.Tier.PAID, user.getTier());
+        org.junit.jupiter.api.Assertions.assertEquals("cus_it", user.getStripeCustomerId());
+    }
+
+    @Test
+    void stripeWebhook_forgedSignature_isRejected_andUpgradesNobody() throws Exception {
+        String body = stripeCheckout("stripe-attacker@example.com");
+
+        mvc.perform(post("/api/webhook/stripe")
+                        .header("Stripe-Signature", stripeSig(body, "whsec_guessed"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+
+        org.junit.jupiter.api.Assertions.assertTrue(
+                userRepository.findByEmail("stripe-attacker@example.com").isEmpty(),
+                "a forged Stripe webhook must not create or upgrade a user");
+    }
+
+    @Test
+    void stripeWebhook_missingSignature_isRejected() throws Exception {
+        mvc.perform(post("/api/webhook/stripe")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(stripeCheckout("stripe-nosig@example.com")))
+                .andExpect(status().isBadRequest());
+    }
 }

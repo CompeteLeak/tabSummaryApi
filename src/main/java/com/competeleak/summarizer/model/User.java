@@ -34,6 +34,12 @@ public class User {
     // Lemon Squeezy subscription/order reference for lookup on webhook events
     private String lemonSqueezySubscriptionId;
 
+    // Stripe (Managed Payments) references, replacing Lemon Squeezy. Nullable: added by
+    // ddl-auto=update, empty for users who bought through Lemon Squeezy.
+    private String stripeCustomerId;
+
+    private String stripeSubscriptionId;
+
     public enum Tier {
         FREE, PAID
     }
