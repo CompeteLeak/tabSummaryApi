@@ -19,7 +19,7 @@ The product is three pieces in three repos, and each ships differently:
 |---|---|---|---|
 | **API** (this repo) | `CompeteLeak/tabSummaryApi` | Railway (+ PostgreSQL) | PR → CI (`mvn clean verify`) → merge to protected `main` → Railway auto-deploys |
 | **Chrome extension** | [`CompeteLeak/tabSummaryExtension`](https://github.com/CompeteLeak/tabSummaryExtension) | Users' browsers | Zip → manual upload in the Chrome Web Store dashboard → review |
-| **Landing page** | [`CompeteLeak/Webpage_Alpha_React`](https://github.com/CompeteLeak/Webpage_Alpha_React), file `public/privacy.html` | GitHub Pages | `npm run deploy` (pushing alone does not update the live site) |
+| **Landing page** | [`CompeteLeak/Webpage_Alpha_React`](https://github.com/CompeteLeak/Webpage_Alpha_React), file `public/privacy.html` | GitHub Pages | PR merged / push to `main` → GitHub Actions (`deploy.yml`) builds and deploys to GitHub Pages in about 2 minutes |
 
 The **API contract with the extension** is `POST /api/summarize` (below). The extension hard-codes the production URL in `popup.js` and `background.js`. Any breaking change to the request or response shape, or to the `401`/`429` status codes the extension branches on, needs a matching extension release, and that release goes through Web Store review. Deploy API changes so they stay backward-compatible.
 
