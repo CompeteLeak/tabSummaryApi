@@ -4,6 +4,27 @@
 
 Spring Boot REST API powering the Tab & Research Summarizer Chrome extension. Accepts raw page text, summarizes it via the Anthropic Claude API, and enforces a free/paid usage tier model with Lemon Squeezy subscription handling.
 
+- **Live:** https://tabsummaryapi-production.up.railway.app (health: `/actuator/health`)
+- **Chrome extension (repo):** https://github.com/CompeteLeak/tabSummaryExtension
+- **Chrome Web Store:** https://chrome.google.com/webstore/detail/eplmdgallkccpngebiogplfblfihkndo
+- **Landing page + privacy policy:** https://competeleak.github.io/Webpage_Alpha_React/privacy.html
+
+---
+
+## Product Map
+
+The product is three pieces in three repos, and each ships differently:
+
+| Piece | Repo | Runs on | How it ships |
+|---|---|---|---|
+| **API** (this repo) | `CompeteLeak/tabSummaryApi` | Railway (+ PostgreSQL) | PR → CI (`mvn clean verify`) → merge to protected `main` → Railway auto-deploys |
+| **Chrome extension** | [`CompeteLeak/tabSummaryExtension`](https://github.com/CompeteLeak/tabSummaryExtension) | Users' browsers | Zip → manual upload in the Chrome Web Store dashboard → review |
+| **Landing page** | [`CompeteLeak/Webpage_Alpha_React`](https://github.com/CompeteLeak/Webpage_Alpha_React), file `public/privacy.html` | GitHub Pages | `npm run deploy` (pushing alone does not update the live site) |
+
+The **API contract with the extension** is `POST /api/summarize` (below). The extension hard-codes the production URL in `popup.js` and `background.js`. Any breaking change to the request or response shape, or to the `401`/`429` status codes the extension branches on, needs a matching extension release, and that release goes through Web Store review. Deploy API changes so they stay backward-compatible.
+
+**Payment flow:** the user buys on Lemon Squeezy → Lemon Squeezy calls `POST /api/webhook/lemon-squeezy` → the user is created or upgraded to `PAID` with a `tsk_...` API key → the user gets the key from the landing page's "Find your API key" box (`GET /api/account/key-lookup`) → the user pastes it into the extension's ⚙ settings, which send it as `X-Api-Key`.
+
 ---
 
 ## Architecture
@@ -101,6 +122,18 @@ Returns the current user's tier and usage.
 
 ---
 
+### `GET /api/account/key-lookup?email=...`
+Self-serve key retrieval used by the landing page. Returns the API key for a **paid** account with that purchase email.
+
+**Response:** `200 {"apiKey": "tsk_..."}`, or `404 {"error": "..."}` if there's no paid account for that email.
+
+---
+
+### `GET /actuator/health`
+Liveness check. Returns `{"status":"UP"}`. This is the only actuator endpoint exposed, and details are hidden.
+
+---
+
 ### `POST /api/webhook/lemon-squeezy`
 Receives payment events from Lemon Squeezy. Verified by HMAC-SHA256 signature.
 
@@ -190,6 +223,16 @@ curl -X POST http://localhost:8080/api/summarize \
 - Combined effect: Railway only ever deploys code that has passed the build and tests
 
 No GitHub secrets required for CI — Railway watches the repo directly.
+
+---
+
+## Operations Notes
+
+- **Is it up?** Check `GET /actuator/health`, not the Railway log viewer. The app logs only on webhooks and errors, so **Deploy Logs are normally almost empty**. Spring Boot's startup output appears only once per deploy, and the log viewer's default "Last 7 days" filter hides it after a week. Empty logs don't mean the service is down.
+- **Real crashes or restarts** show up in Railway's **Deployments** tab, not in Logs.
+- **Swagger UI is disabled in production** (`springdoc.*.enabled=false` in `application.properties`). It's on only under the `local` profile, at `http://localhost:8080/swagger-ui/index.html`.
+- **Runtime:** the code targets Java 17. Railway's builder currently runs it on JDK 21 (as of Dec 2026).
+- **Model:** set by `claude.model` in `application.properties`.
 
 ---
 
