@@ -17,18 +17,13 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
- * Boots the whole application (H2 via the "local" profile) and exercises it over HTTP,
+ * Boots the whole application (H2 via the "test" profile) and exercises it over HTTP,
  * through the real filter chain, security config, CORS, validation, and error handling.
  * Claude is never called: these tests stop before the summarizer would reach it.
  */
-@SpringBootTest(properties = {
-        "claude.api.key=test-key",
-        "lemonsqueezy.webhook.secret=test-secret",
-        "app.email.brevo-api-key=",
-        "app.email.from-address="
-})
+@SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles("local")
+@ActiveProfiles("test") // src/test/resources/application-test.properties (committed; no secrets)
 class ApiIntegrationTest {
 
     @Autowired
