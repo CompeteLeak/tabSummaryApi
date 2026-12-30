@@ -16,6 +16,13 @@ updates:
           - "org.springframework*"
       test-dependencies:
         dependency-type: development
+    # Skip major-version jumps (e.g. Spring Boot 3 -> 4, springdoc 2 -> 3). They need code
+    # changes, so they fail CI and can't be merged as a one-click update. Minor and patch
+    # updates, where most security fixes land, still come through. Do majors as their own
+    # planned branch.
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
