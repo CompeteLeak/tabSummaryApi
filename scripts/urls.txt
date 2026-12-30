@@ -1,0 +1,8 @@
+# Pages to summarize in the model comparison, one per line. Lines starting with # are ignored.
+# Mix the kinds of pages your users actually read. Swap in your own.
+https://en.wikipedia.org/wiki/Photosynthesis
+https://en.wikipedia.org/wiki/Gothic_architecture
+https://docs.spring.io/spring-boot/reference/features/external-config.html
+https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/429
+https://www.gutenberg.org/files/1342/1342-h/1342-h.htm
+https://news.ycombinator.com/

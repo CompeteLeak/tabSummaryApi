@@ -4,6 +4,7 @@ import com.competeleak.summarizer.exception.RateLimitExceededException;
 import com.competeleak.summarizer.model.UsageRecord;
 import com.competeleak.summarizer.model.User;
 import com.competeleak.summarizer.repository.UsageRepository;
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Qualifier;
@@ -18,6 +19,7 @@ import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 
 
 @Service
@@ -46,6 +48,15 @@ public class SummarizeService {
 
     @Value("${claude.model}")
     private String claudeModel;
+
+    /**
+     * Thinking mode sent to Claude. Summaries don't need it, and on newer models (Haiku 5.5,
+     * Opus 5.5...) it is ON by default, which costs output tokens and puts a thinking block
+     * ahead of the answer. "disabled" works on Haiku 5.5 and Opus 4.6; Sonnet 5.5 rejects it
+     * and needs "between_tools"; blank leaves the field out (the model's default).
+     */
+    @Value("${claude.thinking:disabled}")
+    private String thinkingType;
 
     @Value("${app.free-tier.monthly-limit}")
     private int freeTierLimit;
@@ -102,28 +113,54 @@ public class SummarizeService {
     // ── Claude API call ───────────────────────────────────────────────────────
 
     // Typed records for the Claude Messages API — avoids raw Map and null-safety warnings
-    private record ClaudeMessage(String role, String content) {}
-    private record ClaudeRequest(String model, int max_tokens, String system, List<ClaudeMessage> messages) {}
+    record ClaudeMessage(String role, String content) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL) // omit "thinking" entirely when not configured
+    record ClaudeRequest(String model, int max_tokens, String system, List<ClaudeMessage> messages,
+                         Map<String, String> thinking) {}
 
-    private String callClaude(String userMessage) {
-        ClaudeRequest requestBody = new ClaudeRequest(
+    ClaudeRequest buildRequest(String userMessage) {
+        String type = thinkingType == null ? "" : thinkingType.trim();
+        return new ClaudeRequest(
                 claudeModel,
                 1024,
                 SYSTEM_PROMPT,
-                List.of(new ClaudeMessage("user", userMessage))
+                List.of(new ClaudeMessage("user", userMessage)),
+                type.isEmpty() ? null : Map.of("type", type)
         );
+    }
 
+    private String callClaude(String userMessage) {
         String responseBody = claudeRestClient.post()
-                .body(requestBody)
+                .body(buildRequest(userMessage))
                 .retrieve()
                 .body(String.class);
+        return extractText(responseBody);
+    }
 
+    /**
+     * Returns the answer text from a Messages API response. Reads blocks by type instead of
+     * taking content[0]: newer models can put a "thinking" block first, which has no answer text.
+     */
+    String extractText(String responseBody) {
+        JsonNode root;
         try {
-            JsonNode root = objectMapper.readTree(responseBody);
-            return root.path("content").get(0).path("text").asText();
+            root = objectMapper.readTree(responseBody);
         } catch (Exception e) {
             throw new RuntimeException("Failed to parse Claude API response", e);
         }
+
+        StringBuilder text = new StringBuilder();
+        for (JsonNode block : root.path("content")) {
+            if ("text".equals(block.path("type").asText())) {
+                text.append(block.path("text").asText());
+            }
+        }
+        if (text.isEmpty()) {
+            // e.g. stop_reason "refusal", or "max_tokens" spent before any text
+            throw new IllegalStateException("Claude returned no text (stop_reason="
+                    + root.path("stop_reason").asText("unknown") + ")");
+        }
+        return text.toString();
     }
 
     // ── Response parsing ──────────────────────────────────────────────────────
