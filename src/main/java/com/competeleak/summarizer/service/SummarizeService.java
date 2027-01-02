@@ -42,9 +42,24 @@ public class SummarizeService {
             Keep keyPoints to 3-5 items. Be concise and factual.
             """;
 
+    /** Same content as SYSTEM_PROMPT, in a line format that can be shown while it streams. */
+    private static final String STREAM_SYSTEM_PROMPT = """
+            You are a web page summarization assistant.
+            The user will provide the raw text content of a web page and its URL.
+            Respond in exactly this plain-text format, with no markdown, no JSON and nothing else:
+            TITLE: concise descriptive title for the page
+            SUMMARY: 2-3 sentence summary of the main content, on one line
+            POINTS:
+            - key point
+            - key point
+            - key point
+            Give 3-5 points. Be concise and factual.
+            """;
+
     private final RestClient claudeRestClient;
     private final UsageRepository usageRepository;
     private final ObjectMapper objectMapper;
+    private final ClaudeStreamClient claudeStreamClient;
 
     @Value("${claude.model}")
     private String claudeModel;
@@ -63,10 +78,12 @@ public class SummarizeService {
 
     public SummarizeService(@Qualifier("claudeRestClient") RestClient claudeRestClient,
                             UsageRepository usageRepository,
-                            ObjectMapper objectMapper) {
-        this.claudeRestClient  = claudeRestClient;
-        this.usageRepository   = usageRepository;
-        this.objectMapper      = objectMapper;
+                            ObjectMapper objectMapper,
+                            ClaudeStreamClient claudeStreamClient) {
+        this.claudeRestClient   = claudeRestClient;
+        this.usageRepository    = usageRepository;
+        this.objectMapper       = objectMapper;
+        this.claudeStreamClient = claudeStreamClient;
     }
 
     public record SummaryResponse(String title, String summary, List<String> keyPoints) {}
@@ -93,6 +110,49 @@ public class SummarizeService {
         return result;
     }
 
+    // ── Streaming ─────────────────────────────────────────────────────────────
+
+    /** Receives a streamed summary: pieces of text as they arrive, then the finished result. */
+    public interface StreamSink {
+        /** {@code field} is "title", "summary" or "point"; {@code index} is the point's position, or -1. */
+        void delta(String field, int index, String text);
+
+        void done(SummaryResponse result);
+    }
+
+    /**
+     * Throws RateLimitExceededException if this caller has used up the free tier. The streaming
+     * endpoint calls this before it starts the stream, so the client still gets a plain 429.
+     */
+    public void checkAllowed(User user, String clientIp) {
+        enforceRateLimit(user, clientIp, YearMonth.now().toString());
+    }
+
+    /**
+     * Streams a summary to {@code sink} as Claude writes it. Call {@link #checkAllowed} first.
+     * Usage is recorded once Claude has produced text, even if the client leaves early,
+     * because by then the request has cost money.
+     */
+    public void streamSummary(String url, String content, User user, String clientIp, StreamSink sink)
+            throws java.io.IOException, InterruptedException {
+        String billingMonth = YearMonth.now().toString();
+        String userMessage  = "URL: " + url + "\n\nPage content:\n" + truncate(content);
+
+        SummaryStreamParser parser = new SummaryStreamParser(sink::delta);
+        boolean[] started = {false};
+        try {
+            claudeStreamClient.stream(buildStreamRequest(userMessage), text -> {
+                started[0] = true;
+                parser.feed(text);
+            });
+        } finally {
+            if (started[0]) {
+                recordUsage(user, clientIp, billingMonth);
+            }
+        }
+        sink.done(parser.finish());
+    }
+
     // ── Rate limiting ─────────────────────────────────────────────────────────
 
     private void enforceRateLimit(User user, String clientIp, String billingMonth) {
@@ -116,16 +176,25 @@ public class SummarizeService {
     record ClaudeMessage(String role, String content) {}
     @JsonInclude(JsonInclude.Include.NON_NULL) // omit "thinking" entirely when not configured
     record ClaudeRequest(String model, int max_tokens, String system, List<ClaudeMessage> messages,
-                         Map<String, String> thinking) {}
+                         Map<String, String> thinking, Boolean stream) {}
 
     ClaudeRequest buildRequest(String userMessage) {
+        return request(SYSTEM_PROMPT, userMessage, null);
+    }
+
+    ClaudeRequest buildStreamRequest(String userMessage) {
+        return request(STREAM_SYSTEM_PROMPT, userMessage, Boolean.TRUE);
+    }
+
+    private ClaudeRequest request(String system, String userMessage, Boolean stream) {
         String type = thinkingType == null ? "" : thinkingType.trim();
         return new ClaudeRequest(
                 claudeModel,
                 1024,
-                SYSTEM_PROMPT,
+                system,
                 List.of(new ClaudeMessage("user", userMessage)),
-                type.isEmpty() ? null : Map.of("type", type)
+                type.isEmpty() ? null : Map.of("type", type),
+                stream
         );
     }
 

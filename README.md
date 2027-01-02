@@ -108,6 +108,29 @@ Summarizes the content of a web page.
 
 ---
 
+### `POST /api/summarize/stream`
+Same request, headers and limits as `/api/summarize`, but the answer streams as [server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events) while Claude writes it. Extension 1.2+ uses this; older versions keep using `/api/summarize`, so both must stay.
+
+```
+event: delta
+data: {"field":"title","index":-1,"text":"Gothic Arch"}
+
+event: delta
+data: {"field":"point","index":0,"text":"Pointed arches"}
+
+event: done
+data: {"title":"...","summary":"...","keyPoints":["..."]}
+```
+
+- `delta` arrives many times. `field` is `title`, `summary` or `point`; `index` is the key point's position (`-1` otherwise). Append `text` to that part.
+- `done` arrives once, with the complete summary (same shape as `/api/summarize`).
+- `error` (`{"message": "..."}`) replaces `done` if Claude fails midway. The real cause is only in the logs.
+- Errors found **before** streaming starts are ordinary JSON responses with the same status codes as `/api/summarize` (`400`, `401`, `429`), so the client checks `response.ok` first. `503` means too many streams at once (the limit is 32).
+
+How it works: Claude is asked for a plain `TITLE:` / `SUMMARY:` / `POINTS:` line format instead of JSON (JSON can't be shown until it's complete), and `SummaryStreamParser` splits the text into parts as it arrives. Usage counts once Claude has produced text, even if the user closes the popup early.
+
+---
+
 ### `GET /api/account/status`
 Returns the current user's tier and usage.
 

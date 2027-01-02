@@ -97,6 +97,23 @@ class SummarizeServiceTest {
     }
 
     @Test
+    void plainRequest_doesNotAskForAStream() throws Exception {
+        String json = new ObjectMapper().writeValueAsString(summarizeService.buildRequest("hello"));
+        assertFalse(json.contains("\"stream\""), json);
+    }
+
+    @Test
+    void streamRequest_asksForAStream_inTheLineFormat() throws Exception {
+        ReflectionTestUtils.setField(summarizeService, "thinkingType", "disabled");
+
+        String json = new ObjectMapper().writeValueAsString(summarizeService.buildStreamRequest("hello"));
+
+        assertTrue(json.contains("\"stream\":true"), json);
+        assertTrue(json.contains("TITLE:") && json.contains("SUMMARY:") && json.contains("POINTS:"), json);
+        assertTrue(json.contains("\"thinking\":{\"type\":\"disabled\"}"), json);
+    }
+
+    @Test
     void request_blankThinking_omitsTheField() throws Exception {
         ReflectionTestUtils.setField(summarizeService, "thinkingType", " ");
 
