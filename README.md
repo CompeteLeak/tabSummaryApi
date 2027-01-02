@@ -68,7 +68,7 @@ Chrome Extension
 | Security | Spring Security | (managed by Spring Boot) |
 | Database (prod) | PostgreSQL | Railway-provisioned |
 | Database (local) | H2 in-memory | (managed by Spring Boot) |
-| AI / LLM | Anthropic Claude | claude-opus-4-6 |
+| AI / LLM | Anthropic Claude | `claude-haiku-5-5` by default (set `CLAUDE_MODEL` to change) |
 | Payments | Lemon Squeezy | webhook-based |
 | Hosting | Railway | — |
 | Build tool | Maven | 3.13+ |
@@ -288,7 +288,9 @@ All workflows run with read-only `permissions` by default, check out without per
 | `SPRING_DATASOURCE_URL` | `jdbc:postgresql://...` from Railway PostgreSQL service |
 | `SPRING_DATASOURCE_USERNAME` | PostgreSQL username |
 | `SPRING_DATASOURCE_PASSWORD` | PostgreSQL password |
-| `LLM_API_KEY` | Anthropic API key |
+| `LLM_API_KEY` | Anthropic API key. Calls are paid from **prepaid API credits** (console.anthropic.com → Billing), separate from any claude.ai subscription; at $0 every summary returns 500. Turn on auto-reload. |
+| `CLAUDE_MODEL` | *(optional)* Model ID. Default `claude-haiku-5-5` (~0.04¢ per summary). `claude-opus-4-6` was the original (~2¢). |
+| `CLAUDE_THINKING` | *(optional)* Thinking mode sent with each request. Default `disabled` (works on Haiku 5.5 and Opus 4.6). Use `between_tools` for `claude-sonnet-5-5`, which rejects `disabled`. |
 | `LEMON_SQUEEZY_WEBHOOK_SECRET` | From Lemon Squeezy webhook settings (remove after the Stripe migration) |
 | `STRIPE_WEBHOOK_SECRET` | Signing secret (`whsec_...`) of the Stripe webhook endpoint `/api/webhook/stripe` |
 | `BREVO_API_KEY` | Brevo API key (Brevo → SMTP & API → API Keys). Used to email API keys. If unset, key emails are skipped with a warning. |
@@ -296,3 +298,23 @@ All workflows run with read-only `permissions` by default, check out without per
 | `MAIL_FROM_NAME` | *(optional)* Sender display name. Defaults to `Tab Summarizer`. |
 
 Email goes through Brevo's **HTTPS API**, not SMTP, because Railway blocks outbound SMTP ports on the Hobby plan.
+
+## Comparing models
+
+`scripts/compare-models.ps1` runs the same pages (`scripts/urls.txt`) through the real `/api/summarize` code path on a local API, once per model, and builds a side-by-side report. Each page is a real, billed Claude call.
+
+```powershell
+# Window 1: start the API on one model
+$env:CLAUDE_MODEL = "claude-haiku-5-5"
+mvn spring-boot:run "-Dspring-boot.run.profiles=local"
+
+# Window 2: summarize every page in urls.txt with it
+.\scripts\compare-models.ps1 -Label haiku-5-5
+
+# Stop the API, set $env:CLAUDE_MODEL = "claude-opus-4-6", start it again, then:
+.\scripts\compare-models.ps1 -Label opus-4-6
+.\scripts\compare-models.ps1 -Report     # writes compare-results\report.md
+```
+
+The local database is in memory, so the 20-per-month free limit resets on every restart; keep `urls.txt` under 20 pages per run.
+
