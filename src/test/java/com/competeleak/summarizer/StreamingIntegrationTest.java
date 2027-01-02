@@ -6,6 +6,7 @@ import com.competeleak.summarizer.service.ClaudeStreamClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
@@ -22,7 +23,6 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doThrow;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -31,7 +31,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * recording, with Claude's stream replaced by a scripted one.
  */
 @SpringBootTest
-@AutoConfigureMockMvc
+// No request logging: it reads the mock response's headers while the stream thread is still
+// writing to it, and MockHttpServletResponse isn't thread-safe (ConcurrentModificationException).
+@AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @ActiveProfiles("test")
 class StreamingIntegrationTest {
 
@@ -88,8 +90,10 @@ class StreamingIntegrationTest {
     @Test
     @SuppressWarnings("unchecked")
     void claudeFailingBeforeAnyText_recordsNoUsage() throws Exception {
-        doThrow(new ClaudeStreamClient.ClaudeApiException(400, "credit balance too low"))
-                .when(claudeStreamClient).stream(any(), any(Consumer.class));
+        doAnswer(inv -> {
+            Thread.sleep(30); // like a real round trip, not instant
+            throw new ClaudeStreamClient.ClaudeApiException(400, "credit balance too low");
+        }).when(claudeStreamClient).stream(any(), any(Consumer.class));
 
         String ip = "10.20.30.3";
         String out = stream(ip);
@@ -145,14 +149,27 @@ class StreamingIntegrationTest {
         String out = "";
         while (System.currentTimeMillis() < deadline) {
             out = result.getResponse().getContentAsString(StandardCharsets.UTF_8);
-            if (out.contains("event:done") || out.contains("event:error")) {
-                Thread.sleep(50); // let usage recording finish
+            if (finalEventComplete(out)) {
                 return out;
             }
             Thread.sleep(20);
         }
         fail("stream did not finish: " + out);
         return out;
+    }
+
+    /**
+     * True once the closing "done" or "error" event has been written in full. The event name,
+     * its data and the blank line after it can reach the response in separate writes, so
+     * seeing "event:done" alone isn't enough (that raced on slower CI machines).
+     */
+    private static boolean finalEventComplete(String out) {
+        int at = Math.max(out.lastIndexOf("event:done"), out.lastIndexOf("event:error"));
+        if (at < 0) {
+            return false;
+        }
+        String last = out.substring(at);
+        return last.contains("data:{") && last.endsWith("}\n\n");
     }
 
     private static String sha256(String s) throws Exception {
